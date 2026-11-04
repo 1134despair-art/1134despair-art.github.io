@@ -20,3 +20,11 @@
 - 样式与主题：编辑 `styles-v2.css` 顶部的颜色变量
 - SEO：新增页面时同步维护页面元数据和 `sitemap.xml`
 - RSS：新增文章时同步维护 `rss.xml`
+
+## 兼职后台静态 Demo（2026-11-04）
+
+入口：https://ruanyi.top/demos/jianzhi-admin/#/login
+
+账号 admin，密码 123456。登录页支持填入演示账号，右上角支持恢复初始数据。所有数据和渠道结果为演示，独立于正式后端与小程序。
+
+目录 `demos/jianzhi-admin/` 是已构建静态包，无需 GitHub Actions 或 Node 构建。更新时只替换此目录的构建文件，保留根目录博客、CNAME 和其他项目。使用相对资源路径和 Hash 路由。

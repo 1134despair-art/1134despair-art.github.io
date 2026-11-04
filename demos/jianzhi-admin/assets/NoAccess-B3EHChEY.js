@@ -1,0 +1,1 @@
+import{_ as t,V as s,j as o,m as c}from"./index-CIn81iZh.js";const n={};function r(a,_){const e=o("a-result");return c(),s(e,{status:"403",title:"当前角色暂无可访问的页面","sub-title":"请联系演示管理员分配权限；可以从右上角退出后切换账号。"})}const u=t(n,[["render",r]]);export{u as default};
