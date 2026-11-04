@@ -233,7 +233,7 @@ main { display: flex; flex-direction: column; }
 .experience-row p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .education { margin-top: 36px; }
 .education > h3 { margin: 0 0 12px; color: var(--brand); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
-.education > div { display: grid; grid-template-columns: 120px 1fr; gap: 20px; padding: 18px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.education > div { display: grid; grid-template-columns: 1fr; gap: 20px; padding: 18px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .education time { color: var(--muted); font-size: 12px; }
 .education p { display: grid; gap: 5px; margin: 0; }
 .education strong { font-size: 14px; }
