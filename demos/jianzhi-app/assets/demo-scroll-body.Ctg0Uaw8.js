@@ -1,0 +1,1 @@
+import{_ as s,g as a,w as o,x as d,y as t,cm as e}from"./index-DH6alt8V.js";const r=s({},[["render",function(s,r){const c=d;return t(),a(c,{class:"demo-scroll-body"},{default:o(()=>[e(s.$slots,"default",{},void 0,!0)]),_:3})}],["__scopeId","data-v-9d3a775f"]]);export{r as D};
