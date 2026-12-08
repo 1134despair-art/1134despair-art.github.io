@@ -2,7 +2,7 @@
   'use strict';
 
   const RELAY = 'https://ppng.io/';
-  const MAX_PACKET = 2 * 1024 ** 2 + 64 * 1024;
+  const MAX_PACKET = (512 + 64) * 1024;
   const text = new TextEncoder();
   const utf8 = new TextDecoder('utf-8', { fatal: true });
   const hex = (data) => Array.from(new Uint8Array(data), (n) => n.toString(16).padStart(2, '0')).join('');
@@ -160,7 +160,7 @@
       const packet = pack(frames);
       lastSend = Date.now();
       pending = pending.then(async () => {
-        if (!closed) await write(nextSend++, packet, readAbortable(signal, 40000));
+        if (!closed) await write(nextSend++, packet, readAbortable(signal, 110000));
       }).catch(() => stop('连接已中断，请重新配对后重试。'));
       return pending;
     }
@@ -172,7 +172,7 @@
       (async () => {
         try {
           while (!closed) {
-            const packet = await read(nextReceive++, readAbortable(signal, 42000));
+            const packet = await read(nextReceive++, readAbortable(signal, 115000));
             if (!closed) await unpack(packet, onData);
           }
         } catch {

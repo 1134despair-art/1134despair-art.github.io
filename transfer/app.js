@@ -2,7 +2,7 @@
   'use strict';
 
   const CHUNK = 32 * 1024;
-  const WINDOW = 2 * 1024 ** 2;
+  const WINDOW = 512 * 1024;
   const MAX_BATCH = 2 * 1024 ** 3;
   const MAX_MEMORY = 256 * 1024 ** 2;
   const MAX_FILES = 100;
@@ -242,14 +242,14 @@
           }
           if (upload !== job) return;
           connection.send(frames);
-          await waitFor(job, 'ack', 50000);
+          await waitFor(job, 'ack', 125000);
           moved += end - windowStart;
           progress('正在发送', 'outgoing', moved, total, index, files.length);
           $('send-progress').value = 100 * moved / total;
         }
         if (upload !== job) return;
         control('end-file', id);
-        await waitFor(job, 'file-ok', 45000);
+        await waitFor(job, 'file-ok', 125000);
       }
       stopUpload(job, `已送达对方 · ${files.length} 个文件`, true);
     } catch (error) {
