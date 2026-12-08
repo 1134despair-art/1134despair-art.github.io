@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="description" content="打开网页，配对两台设备，然后双向发送文件。">
+  <meta name="theme-color" content="#f6f4ee">
+  <title>飞递 · 网页文件互传</title>
+  <link rel="icon" href="./favicon.png" type="image/png">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./peerjs.min.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">↗</span> 飞递</div>
+      <a class="help-link" href="#help">使用说明 <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="heading">
+      <div class="intro-copy">
+        <h1 id="heading">文件互传<span>。</span></h1>
+        <p>两台设备打开这个网页，配对后即可互传。<br class="wide-only">压缩包、文档、音视频等文件都可以发送。</p>
+      </div>
+      <div class="illustration" aria-hidden="true">
+        <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+        <div class="wire"></div><i class="spark spark-one">+</i><i class="spark spark-two">+</i>
+        <div class="screen screen-left"><i></i><span></span><span></span></div>
+        <div class="diagram-file"><b></b><i></i></div>
+        <div class="screen screen-right"><i></i><span></span><span></span></div>
+      </div>
+    </section>
+
+    <section class="workbench" aria-label="设备配对与文件传输">
+      <section class="panel pairing" aria-labelledby="pair-title">
+        <header class="panel-title">
+          <h2 id="pair-title">设备配对</h2>
+          <span class="status" id="connection-state" role="status"><i></i><span id="status-text">未连接</span></span>
+        </header>
+        <div id="idle-view">
+          <p class="hint">任意一台设备生成配对链接，在另一台设备上打开。</p>
+          <button type="button" class="button primary full" id="create">生成配对链接 <span aria-hidden="true">↗</span></button>
+          <div class="divider"><span>或使用配对码</span></div>
+          <form id="join-form">
+            <label class="sr-only" for="code">配对码</label>
+            <div class="join-row">
+              <input id="code" placeholder="粘贴配对码或链接" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="250" required>
+              <button type="submit" class="button outline" id="join">连接</button>
+            </div>
+          </form>
+        </div>
+        <div id="waiting-view" hidden>
+          <p class="hint">把链接发给另一台设备，并保持这个页面打开。</p>
+          <div class="code-box"><span>配对码</span><output id="my-code"></output></div>
+          <button type="button" class="button primary full" id="copy">复制配对链接 <span aria-hidden="true">↗</span></button>
+          <input id="share-link" class="share-url" aria-label="配对链接" readonly hidden>
+          <button type="button" class="text-button" id="cancel-pair">取消配对</button>
+        </div>
+        <div id="connecting-view" hidden>
+          <p class="hint">正在建立加密连接，请保持两个页面打开。</p>
+          <button type="button" class="button outline full" id="cancel-connect">取消连接</button>
+        </div>
+        <div id="connected-view" hidden>
+          <p class="hint">已连接到另一台设备。双方都可以发送和接收文件。</p>
+          <div class="detail"><span aria-hidden="true">↔</span> <b>可以开始互传</b></div>
+          <button type="button" class="text-button" id="disconnect">断开连接</button>
+        </div>
+        <p class="notice" id="notice" role="status" hidden></p>
+      </section>
+
+      <section class="panel transfer" aria-labelledby="transfer-title">
+        <header class="panel-title"><h2 id="transfer-title">发送文件</h2><span class="limit">每批最多 2 GiB</span></header>
+        <div class="drop" id="drop" aria-describedby="drop-caption">
+          <span class="upload-symbol" aria-hidden="true">↑</span>
+          <strong>拖放文件到这里</strong>
+          <div id="drop-caption">也可以 <button class="link-button" type="button" id="choose">选择文件</button></div>
+          <input type="file" id="files" multiple hidden>
+        </div>
+        <div id="queue" hidden>
+          <ul id="file-list" class="file-list" aria-label="待发送文件"></ul>
+          <div class="queue-actions"><span id="queue-summary"></span><button type="button" class="button primary" id="send">发送文件 <span aria-hidden="true">↗</span></button></div>
+        </div>
+        <p class="notice" id="file-notice" role="status" hidden></p>
+        <section class="transfer-card" aria-labelledby="outgoing-heading" id="outgoing" hidden>
+          <div class="transfer-row"><h3 id="outgoing-heading">发送进度</h3><button type="button" class="text-button" id="abort-send">取消发送</button></div>
+          <p id="outgoing-text" role="status"></p>
+          <progress id="send-progress" value="0" max="100" aria-label="发送进度"></progress>
+        </section>
+        <section class="transfer-card incoming" aria-labelledby="incoming-heading" id="incoming" hidden>
+          <div class="transfer-row"><h3 id="incoming-heading">接收文件</h3><button type="button" class="text-button" id="reject">拒绝</button></div>
+          <p id="incoming-text" role="status"></p>
+          <ul class="file-list" id="incoming-list" aria-label="对方发送的文件"></ul>
+          <div class="incoming-actions" id="incoming-actions">
+            <button type="button" class="button primary" id="save-disk">选择保存位置</button>
+            <button type="button" class="button outline" id="save-memory">接收后下载</button>
+          </div>
+          <progress id="receive-progress" value="0" max="100" aria-label="接收进度" hidden></progress>
+        </section>
+        <section class="transfer-card" id="downloads" aria-labelledby="downloads-heading" hidden>
+          <div class="transfer-row"><h3 id="downloads-heading">已接收的下载</h3><button type="button" class="text-button" id="clear-downloads">清空</button></div>
+          <ul class="file-list" id="download-list"></ul>
+        </section>
+      </section>
+    </section>
+
+    <footer class="site-footer" id="help">
+      <details><summary>怎么使用？</summary><p>先在一台设备生成链接，再用另一台设备打开链接并点击连接。发送方选择文件后点击发送，接收方确认保存。资料传完前请保持两边页面打开。</p></details>
+      <details><summary>大文件怎么接收？</summary><p>推荐用桌面 Chrome 或 Edge，并选择保存位置，数据会边接收边写入磁盘。其他浏览器可使用“接收后下载”，每批最多 256 MiB。</p></details>
+      <p class="privacy"><span aria-hidden="true">◇</span> 文件端到端加密，网站不保存文件。</p>
+    </footer>
+  </main>
+</body>
+</html>
