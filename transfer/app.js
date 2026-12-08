@@ -3,6 +3,7 @@
 
   const CHUNK = 32 * 1024;
   const WINDOW = 512 * 1024;
+  const DIRECT_WINDOW = 2 * 1024 ** 2;
   const MAX_BATCH = 2 * 1024 ** 3;
   const MAX_MEMORY = 256 * 1024 ** 2;
   const MAX_FILES = 100;
@@ -13,6 +14,7 @@
 
   let pairing = null;
   let connection = null;
+  let direct = null;
   let state = 'idle';
   let queue = [];
   let upload = null;
@@ -63,6 +65,9 @@
     const old = pairing;
     pairing = null;
     connection = null;
+    direct?.close();
+    direct = null;
+    updateRoute();
     old?.abort();
     if (upload) stopUpload(upload, '连接已断开，发送未完成。');
     if (download) stopDownload(download, '连接已断开，接收未完成。');
@@ -94,7 +99,22 @@
       });
       if (pairing !== controller) return;
       connection = link;
+      direct = window.FlightDirect?.create({
+        host,
+        signal: controller.signal,
+        sendSignal(description) { if (pairing === controller) control('rtc', 0, { description }); },
+        onData(data) { if (pairing === controller) return receiveMessage(data, 'direct'); },
+        onOpen() { if (pairing === controller) updateRoute(); },
+        onClose() {
+          if (pairing !== controller) return;
+          updateRoute();
+          if (upload?.route === 'direct') stopUpload(upload, '直连已中断，请点击发送文件重试。');
+          if (download?.route === 'direct') stopDownload(download, '直连已中断，接收未完成。');
+        },
+      });
       link.start();
+      if (direct) control('capabilities', 0, { direct: true });
+      updateRoute();
       setView('connected');
       notice('notice');
       notice('file-notice');
@@ -111,6 +131,17 @@
   function control(type, id, fields = {}) {
     if (!connection?.open) throw new Error('Connection closed');
     return connection.send(['.' + JSON.stringify({ type, id, ...fields })]);
+  }
+
+  function updateRoute() {
+    $('connection-route').textContent = direct?.open ? '设备直连已就绪' : '可通过公网中继传输';
+  }
+
+  function transferControl(type, job, fields = {}) {
+    if (job.route === 'direct') {
+      return direct.send(['.' + JSON.stringify({ type, id: job.id, ...fields })]);
+    }
+    return control(type, job.id, fields);
   }
 
   function fileRow(file, action = null) {
@@ -171,13 +202,16 @@
     return crypto.getRandomValues(new Uint32Array(1))[0];
   }
 
-  function progress(prefix, node, moved, total, index, count) {
+  function progress(prefix, node, moved, total, index, count, job) {
     const percent = total ? Math.min(100, Math.floor(moved * 100 / total)) : 0;
-    $(`${node}-text`).textContent = `${prefix} ${Math.min(index + 1, count)}/${count} · ${byteLabel(moved)} / ${byteLabel(total)} · ${percent}%`;
+    const elapsed = (performance.now() - job.startedAt) / 1000;
+    const route = job.route === 'direct' ? '设备直连' : '公网中继';
+    const speed = moved && elapsed > 0 ? ` · ${byteLabel(moved / elapsed)}/s` : '';
+    $(`${node}-text`).textContent = `${prefix} ${Math.min(index + 1, count)}/${count} · ${byteLabel(moved)} / ${byteLabel(total)} · ${percent}% · ${route}${speed}`;
   }
 
   function waitFor(job, type, timeout) {
-    return new Promise((resolve, reject) => {
+    const waiting = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         job.wait = null;
         reject(new Error('timeout'));
@@ -192,6 +226,8 @@
         },
       };
     });
+    waiting.catch(() => {});
+    return waiting;
   }
 
   function stopUpload(job, text, success = false) {
@@ -214,7 +250,7 @@
     const total = files.reduce((sum, file) => sum + file.size, 0);
     let id = makeId();
     while (id === download?.id) id = makeId();
-    const job = { id, wait: null };
+    const job = { id, wait: null, route: direct?.open ? 'direct' : 'relay' };
     upload = job;
     renderQueue();
     notice('file-notice');
@@ -223,51 +259,57 @@
     $('send-progress').value = 0;
     $('outgoing-text').textContent = '等待对方确认接收…';
     try {
-      control('offer', id, { files: metadata });
-      await waitFor(job, 'accept', 180000);
+      const accepted = waitFor(job, 'accept', 180000);
+      transferControl('offer', job, { files: metadata });
+      await accepted;
+      job.startedAt = performance.now();
+      const windowBytes = job.route === 'direct' ? DIRECT_WINDOW : WINDOW;
       let moved = 0;
       for (const [index, file] of files.entries()) {
         if (upload !== job) return;
-        progress('正在发送', 'outgoing', moved, total, index, files.length);
-        for (let windowStart = 0; windowStart < file.size; windowStart += WINDOW) {
-          const end = Math.min(file.size, windowStart + WINDOW);
+        progress('正在发送', 'outgoing', moved, total, index, files.length, job);
+        for (let windowStart = 0; windowStart < file.size; windowStart += windowBytes) {
+          const end = Math.min(file.size, windowStart + windowBytes);
+          const buffer = await file.slice(windowStart, end).arrayBuffer();
+          if (upload !== job) return;
           const frames = [];
-          for (let offset = windowStart; offset < end; offset += CHUNK) {
-            const part = new Uint8Array(await file.slice(offset, Math.min(end, offset + CHUNK)).arrayBuffer());
-            if (upload !== job) return;
+          for (let offset = 0; offset < buffer.byteLength; offset += CHUNK) {
+            const part = new Uint8Array(buffer, offset, Math.min(CHUNK, buffer.byteLength - offset));
             const frame = new Uint8Array(4 + part.byteLength);
             new DataView(frame.buffer).setUint32(0, id);
             frame.set(part, 4);
             frames.push(frame);
           }
           if (upload !== job) return;
-          connection.send(frames);
-          await waitFor(job, 'ack', 125000);
+          const acknowledged = waitFor(job, 'ack', 125000);
+          (job.route === 'direct' ? direct : connection).send(frames);
+          await acknowledged;
           moved += end - windowStart;
-          progress('正在发送', 'outgoing', moved, total, index, files.length);
+          progress('正在发送', 'outgoing', moved, total, index, files.length, job);
           $('send-progress').value = 100 * moved / total;
         }
         if (upload !== job) return;
-        control('end-file', id);
-        await waitFor(job, 'file-ok', 125000);
+        const saved = waitFor(job, 'file-ok', 125000);
+        transferControl('end-file', job);
+        await saved;
       }
       stopUpload(job, `已送达对方 · ${files.length} 个文件`, true);
     } catch (error) {
       if (upload !== job) return;
-      try { control('abort-send', id); } catch { /* The connection can already be closed. */ }
+      try { transferControl('abort-send', job); } catch { /* The connection can already be closed. */ }
       const reason = error.message === 'timeout' ? '等待对方响应超时，请重试。' : '发送中断，请重试。';
       stopUpload(job, reason);
     }
   }
 
-  function setOffer(id, files) {
+  function setOffer(id, files, route) {
     const total = Array.isArray(files) ? files.reduce((sum, file) => sum + (file?.size ?? NaN), 0) : NaN;
     if (download || upload?.id === id || !Number.isSafeInteger(total) || total > MAX_BATCH || files.length > MAX_FILES
         || !files.length || files.some((f) => !isValidName(f?.name) || !Number.isSafeInteger(f.size) || f.size < 0)) {
-      control('reject', id);
+      transferControl('reject', { id, route });
       return;
     }
-    download = { id, files, total, index: 0, offset: 0, moved: 0, batch: 0, chunks: [], writer: null, mode: null, selecting: false };
+    download = { id, route, files, total, index: 0, offset: 0, moved: 0, batch: 0, chunks: [], writer: null, mode: null, selecting: false };
     $('incoming').hidden = false;
     $('incoming-text').textContent = `对方发送了 ${files.length} 个文件，共 ${byteLabel(total)}。`;
     $('incoming-list').replaceChildren(...files.map((file) => fileRow(file)));
@@ -304,13 +346,14 @@
       }
       if (download !== job) return;
       job.mode = mode;
-      control('accept', job.id);
+      job.startedAt = performance.now();
+      transferControl('accept', job);
       $('incoming-actions').hidden = true;
       $('incoming-list').hidden = true;
       $('receive-progress').hidden = false;
       $('receive-progress').value = 0;
       $('reject').textContent = '取消接收';
-      progress('正在接收', 'incoming', 0, job.total, 0, job.files.length);
+      progress('正在接收', 'incoming', 0, job.total, 0, job.files.length, job);
     } catch (error) {
       if (download === job) {
         if (job.mode) stopDownload(job, '无法开始接收，请重试。');
@@ -377,8 +420,9 @@
 
   async function saveChunk(job, chunk) {
     const file = job.files[job.index];
+    const windowBytes = job.route === 'direct' ? DIRECT_WINDOW : WINDOW;
     if (!job.mode || !file || !chunk.length || chunk.length > CHUNK || job.offset + chunk.length > file.size
-        || job.batch + chunk.length > WINDOW) throw new Error('Unexpected chunk');
+        || job.batch + chunk.length > windowBytes) throw new Error('Unexpected chunk');
     if (job.mode === 'disk') {
       if (!await openWriter(job)) return;
       await job.writer.write(chunk);
@@ -389,10 +433,10 @@
     job.offset += chunk.length;
     job.moved += chunk.length;
     job.batch += chunk.length;
-    if (job.batch === WINDOW || job.offset === file.size) {
+    if (job.batch === windowBytes || job.offset === file.size) {
       job.batch = 0;
-      control('ack', job.id);
-      progress('正在接收', 'incoming', job.moved, job.total, job.index, job.files.length);
+      transferControl('ack', job);
+      progress('正在接收', 'incoming', job.moved, job.total, job.index, job.files.length, job);
       $('receive-progress').value = 100 * job.moved / job.total;
     }
   }
@@ -412,18 +456,18 @@
     if (download !== job) return;
     job.index++;
     job.offset = 0;
-    control('file-ok', job.id);
+    transferControl('file-ok', job);
     if (job.index === job.files.length) {
       const text = job.mode === 'disk' ? '已保存到所选位置' : '已接收，请在下方下载';
       stopDownload(job, `${text} · ${job.files.length} 个文件`, true);
     }
   }
 
-  async function receiveMessage(data) {
+  async function receiveMessage(data, route = 'relay') {
     if (data instanceof ArrayBuffer) {
       if (data.byteLength < 5 || data.byteLength > CHUNK + 4) throw new Error('Invalid data message');
       const job = download;
-      if (!job || job.id !== new DataView(data).getUint32(0)) return;
+      if (!job || job.route !== route || job.id !== new DataView(data).getUint32(0)) return;
       await handleStorage(job, () => saveChunk(job, new Uint8Array(data, 4)));
       return;
     }
@@ -431,14 +475,16 @@
     const msg = JSON.parse(data.slice(1));
     if (!Number.isInteger(msg?.id) || msg.id < 0 || msg.id > 0xffffffff) throw new Error('Invalid transfer ID');
     if (msg.type === 'disconnect') return closeLink('对方已断开连接。');
-    if (msg.type === 'offer') return setOffer(msg.id, msg.files);
-    if (msg.id === upload?.id) {
+    if (route === 'relay' && msg.type === 'capabilities' && msg.direct === true) { direct?.begin(); return; }
+    if (route === 'relay' && msg.type === 'rtc') { direct?.apply(msg.description); return; }
+    if (msg.type === 'offer') return setOffer(msg.id, msg.files, route);
+    if (msg.id === upload?.id && upload.route === route) {
       if (msg.type === 'reject') return stopUpload(upload, '对方拒绝或取消了接收。');
       if (msg.type === 'save-error') return stopUpload(upload, '对方无法保存文件，请确认保存位置后重试。');
       if (msg.type === upload.wait?.type) upload.wait.finish(true);
     }
     const job = download;
-    if (msg.id === job?.id) {
+    if (msg.id === job?.id && job.route === route) {
       if (msg.type === 'abort-send') return stopDownload(job, '对方已取消发送。');
       if (msg.type === 'end-file') await handleStorage(job, () => finishFile(job));
     }
@@ -447,7 +493,7 @@
   async function handleStorage(job, operation) {
     try { await operation(); } catch {
       if (download !== job) return;
-      try { control('save-error', job.id); } catch { /* The sender may already be offline. */ }
+      try { transferControl('save-error', job); } catch { /* The sender may already be offline. */ }
       stopDownload(job, '无法保存当前文件。请检查磁盘空间、保存权限和网络后重试。');
     }
   }
@@ -476,7 +522,7 @@
     if (active?.open) {
       $('disconnect').disabled = true;
       try {
-        await Promise.race([control('disconnect', 0), new Promise((resolve) => setTimeout(resolve, 3200))]);
+        await Promise.race([transferControl('disconnect', { id: 0, route: direct?.open ? 'direct' : 'relay' }), new Promise((resolve) => setTimeout(resolve, 3200))]);
       } catch { /* The connection might already be closed. */ }
       $('disconnect').disabled = false;
     }
@@ -487,12 +533,12 @@
   $('send').onclick = startUpload;
   $('abort-send').onclick = () => {
     if (!upload) return;
-    try { control('abort-send', upload.id); } catch { /* Connection may have closed. */ }
+    try { transferControl('abort-send', upload); } catch { /* Connection may have closed. */ }
     stopUpload(upload, '已取消发送。');
   };
   $('reject').onclick = () => {
     if (!download) return;
-    try { control('reject', download.id); } catch { /* Connection may have closed. */ }
+    try { transferControl('reject', download); } catch { /* Connection may have closed. */ }
     stopDownload(download, '已取消接收。');
   };
   $('save-disk').onclick = () => acceptOffer('disk');
