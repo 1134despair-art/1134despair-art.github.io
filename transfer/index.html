@@ -10,8 +10,8 @@
   <title>飞递 · 网页文件互传</title>
   <link rel="icon" href="./favicon.png" type="image/png">
   <link rel="stylesheet" href="./style.css">
-  <script defer src="./peerjs.min.js"></script>
-  <script defer src="./app.js"></script>
+  <script defer src="./relay.js"></script>
+  <script defer src="./app.js?v=2"></script>
 </head>
 <body>
   <header class="site-header">
@@ -108,9 +108,9 @@
     </section>
 
     <footer class="site-footer" id="help">
-      <details><summary>怎么使用？</summary><p>先在一台设备生成链接，再用另一台设备打开链接并点击连接。发送方选择文件后点击发送，接收方确认保存。资料传完前请保持两边页面打开。</p></details>
+      <details><summary>怎么使用？</summary><p>先在一台设备生成链接，再用另一台设备打开链接并点击连接。发送方选择文件后点击发送，接收方确认保存。资料传完前请保持两边页面打开。配对链接相当于钥匙，请只发给接收方。</p></details>
       <details><summary>大文件怎么接收？</summary><p>推荐用桌面 Chrome 或 Edge，并选择保存位置，数据会边接收边写入磁盘。其他浏览器可使用“接收后下载”，每批最多 256 MiB。</p></details>
-      <p class="privacy"><span aria-hidden="true">◇</span> 文件端到端加密，网站不保存文件。</p>
+      <p class="privacy"><span aria-hidden="true">◇</span> 文件在浏览器内加密，再经公网转发。</p>
     </footer>
   </main>
 </body>

@@ -2,20 +2,18 @@
   'use strict';
 
   const CHUNK = 32 * 1024;
-  const WINDOW = 512 * 1024;
+  const WINDOW = 2 * 1024 ** 2;
   const MAX_BATCH = 2 * 1024 ** 3;
   const MAX_MEMORY = 256 * 1024 ** 2;
   const MAX_FILES = 100;
   const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const PROTOCOL = 'ruanyi-transfer-1';
   const $ = (id) => document.getElementById(id);
   const views = { idle: '未连接', waiting: '等待对方', connecting: '连接中', connected: '已连接' };
   const encoder = new TextEncoder();
 
-  let peer = null;
+  let pairing = null;
   let connection = null;
   let state = 'idle';
-  let connectionTimer;
   let queue = [];
   let upload = null;
   let download = null;
@@ -43,7 +41,7 @@
   }
 
   function makeCode() {
-    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => ALPHABET[n % 32]).join('');
+    return Array.from(crypto.getRandomValues(new Uint8Array(24)), (n) => ALPHABET[n % 32]).join('');
   }
 
   function parseCode(text) {
@@ -51,7 +49,7 @@
     let code = input;
     try { code = new URL(input).hash.slice(1); } catch { /* Input can also be a plain code. */ }
     code = code.toUpperCase().replace(/[\s·-]/g, '');
-    return code.length === 16 && [...code].every((char) => ALPHABET.includes(char)) ? code : '';
+    return code.length === 24 && [...code].every((char) => ALPHABET.includes(char)) ? code : '';
   }
 
   function shareUrl(code) {
@@ -62,103 +60,57 @@
   }
 
   function closeLink(message = '') {
-    clearTimeout(connectionTimer);
-    const old = peer;
-    peer = null;
+    const old = pairing;
+    pairing = null;
     connection = null;
+    old?.abort();
     if (upload) stopUpload(upload, '连接已断开，发送未完成。');
     if (download) stopDownload(download, '连接已断开，接收未完成。');
-    old?.destroy();
     $('share-link').hidden = true;
     setView('idle');
     notice('notice', message);
   }
 
-  function armConnectionTimeout() {
-    clearTimeout(connectionTimer);
-    connectionTimer = setTimeout(() => closeLink('连接超时。确认两边页面都已打开，然后重试。'), 25000);
-  }
-
-  function startPairing(host, code) {
-    if (!window.Peer || !crypto.getRandomValues) {
+  async function startPairing(host, code) {
+    if (pairing) return;
+    if (!window.FlightRelay || !window.crypto?.subtle || !AbortSignal.any || !AbortSignal.timeout) {
       notice('notice', '无法启动连接。请用 HTTPS 地址和较新版本的浏览器打开页面。');
       return;
     }
+    const controller = new AbortController();
+    pairing = controller;
     notice('notice');
     setView('connecting');
-    armConnectionTimeout();
-    const id = `ruanyi-flight-v1-${code.toLowerCase()}`;
-    const current = host ? new Peer(id, { secure: true }) : new Peer({ secure: true });
-    peer = current;
-    current.on('open', () => {
-      if (peer !== current) return;
-      if (host) {
-        if (connection) return;
-        clearTimeout(connectionTimer);
-        $('my-code').textContent = code.match(/.{4}/g).join(' · ');
-        $('share-link').value = shareUrl(code);
-        setView('waiting');
-      } else {
-        attach(current.connect(id, { reliable: true, serialization: 'raw', label: PROTOCOL }));
-      }
-    });
-    current.on('connection', (candidate) => {
-      if (peer !== current || !host || connection || candidate.label !== PROTOCOL || candidate.serialization !== 'raw') {
-        candidate.close();
-        return;
-      }
-      notice('notice');
-      setView('connecting');
-      armConnectionTimeout();
-      attach(candidate);
-    });
-    current.on('error', (error) => {
-      if (peer !== current) return;
-      if (connection?.open && ['network', 'disconnected', 'socket-error', 'socket-closed'].includes(error.type)) return;
-      const message = error.type === 'peer-unavailable'
-        ? '找不到对方。请确认配对码正确，并让生成链接的设备保持页面打开。'
-        : '暂时无法建立连接。请检查网络，然后重新配对。';
-      closeLink(message);
-    });
-    current.on('disconnected', () => {
-      if (peer === current && !connection?.open) closeLink('配对服务连接已断开，请重试。');
-    });
-  }
-
-  function attach(candidate) {
-    if (!candidate) return closeLink('无法开始配对，请重试。');
-    connection = candidate;
-    let incomingMessages = Promise.resolve();
-    candidate.on('open', () => {
-      if (connection !== candidate) return;
-      clearTimeout(connectionTimer);
+    try {
+      const link = await window.FlightRelay.connect({
+        code, host, signal: controller.signal,
+        onWaiting() {
+          $('my-code').textContent = code.match(/.{4}/g).join(' · ');
+          $('share-link').value = shareUrl(code);
+          setView('waiting');
+        },
+        onData(data) { if (pairing === controller) return receiveMessage(data); },
+        onDisconnect(message) { if (pairing === controller) closeLink(message); },
+      });
+      if (pairing !== controller) return;
+      connection = link;
+      link.start();
       setView('connected');
       notice('notice');
       notice('file-notice');
       if (location.hash) history.replaceState(null, '', `${location.pathname}${location.search}`);
-    });
-    candidate.on('data', (data) => {
-      if (connection !== candidate) return;
-      incomingMessages = incomingMessages.then(async () => {
-        if (connection !== candidate) return;
-        try { await receiveMessage(data); } catch {
-          if (connection === candidate) closeLink('传输协议出错，请重新配对并重试。');
-        }
-      });
-    });
-    candidate.on('close', () => {
-      if (connection === candidate) closeLink('对方已断开连接。');
-    });
-    candidate.on('error', () => {
-      if (connection === candidate) closeLink('连接已中断，请重新配对。');
-    });
+    } catch (error) {
+      if (pairing !== controller) return;
+      const message = error.name === 'TimeoutError'
+        ? (host ? '配对链接已过期，请重新生成。' : '配对超时。请确认另一台设备页面还开着，并检查配对码。')
+        : '无法连接到文件转发服务，请检查网络后重试。';
+      closeLink(message);
+    }
   }
 
   function control(type, id, fields = {}) {
-    const channel = connection?.dataChannel;
-    if (channel?.readyState !== 'open') throw new Error('Connection closed');
-    const message = JSON.stringify({ type, id, ...fields });
-    channel.send(`.${message}`);
+    if (!connection?.open) throw new Error('Connection closed');
+    return connection.send(['.' + JSON.stringify({ type, id, ...fields })]);
   }
 
   function fileRow(file, action = null) {
@@ -260,7 +212,6 @@
     const files = queue.slice();
     const metadata = files.map(({ name, size }) => ({ name, size }));
     const total = files.reduce((sum, file) => sum + file.size, 0);
-    // Use a different ID if simultaneous offers ever choose the same value.
     let id = makeId();
     while (id === download?.id) id = makeId();
     const job = { id, wait: null };
@@ -280,15 +231,18 @@
         progress('正在发送', 'outgoing', moved, total, index, files.length);
         for (let windowStart = 0; windowStart < file.size; windowStart += WINDOW) {
           const end = Math.min(file.size, windowStart + WINDOW);
+          const frames = [];
           for (let offset = windowStart; offset < end; offset += CHUNK) {
             const part = new Uint8Array(await file.slice(offset, Math.min(end, offset + CHUNK)).arrayBuffer());
             if (upload !== job) return;
             const frame = new Uint8Array(4 + part.byteLength);
             new DataView(frame.buffer).setUint32(0, id);
             frame.set(part, 4);
-            connection.dataChannel.send(frame);
+            frames.push(frame);
           }
-          await waitFor(job, 'ack', 45000);
+          if (upload !== job) return;
+          connection.send(frames);
+          await waitFor(job, 'ack', 50000);
           moved += end - windowStart;
           progress('正在发送', 'outgoing', moved, total, index, files.length);
           $('send-progress').value = 100 * moved / total;
@@ -476,6 +430,7 @@
     if (typeof data !== 'string' || data[0] !== '.' || data.length > 60000) throw new Error('Invalid control message');
     const msg = JSON.parse(data.slice(1));
     if (!Number.isInteger(msg?.id) || msg.id < 0 || msg.id > 0xffffffff) throw new Error('Invalid transfer ID');
+    if (msg.type === 'disconnect') return closeLink('对方已断开连接。');
     if (msg.type === 'offer') return setOffer(msg.id, msg.files);
     if (msg.id === upload?.id) {
       if (msg.type === 'reject') return stopUpload(upload, '对方拒绝或取消了接收。');
@@ -502,7 +457,7 @@
     event.preventDefault();
     const code = parseCode($('code').value);
     if (code) startPairing(false, code);
-    else notice('notice', '配对码格式有误。请输入 16 位配对码，或粘贴完整配对链接。');
+    else notice('notice', '配对码格式有误。请输入 24 位配对码，或粘贴完整配对链接。');
   };
   $('copy').onclick = async () => {
     try {
@@ -515,7 +470,18 @@
       notice('notice', '请手动复制此链接。');
     }
   };
-  for (const id of ['cancel-pair', 'cancel-connect', 'disconnect']) $(id).onclick = () => closeLink();
+  for (const id of ['cancel-pair', 'cancel-connect']) $(id).onclick = () => closeLink();
+  $('disconnect').onclick = async () => {
+    const active = connection;
+    if (active?.open) {
+      $('disconnect').disabled = true;
+      try {
+        await Promise.race([control('disconnect', 0), new Promise((resolve) => setTimeout(resolve, 3200))]);
+      } catch { /* The connection might already be closed. */ }
+      $('disconnect').disabled = false;
+    }
+    if (connection === active) closeLink();
+  };
   $('choose').onclick = () => $('files').click();
   $('files').onchange = () => { addFiles($('files').files); $('files').value = ''; };
   $('send').onclick = startUpload;
@@ -557,7 +523,7 @@
   window.addEventListener('drop', (event) => {
     if (event.dataTransfer.types.includes('Files')) event.preventDefault();
   });
-  window.addEventListener('pagehide', () => { peer?.destroy(); });
+  window.addEventListener('pagehide', () => { if (pairing) closeLink(); });
 
   const initialCode = parseCode(location.hash.slice(1));
   if (initialCode) {
