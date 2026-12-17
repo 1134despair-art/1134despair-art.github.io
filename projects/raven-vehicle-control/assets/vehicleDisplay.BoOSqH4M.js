@@ -1,0 +1,1 @@
+const e={"BX-01":"X1","BX-02":"X5"};function n(n){if(!n)return"--";const r=e[n.model];return n.displayName&&n.displayName!==r?n.displayName:n.name||r||n.model}function r(n){return n?`${function(n){return n?e[n.model]||n.model:"--"}(n)} 越野系列 · ${n.model}`:"--"}function a(e){return e&&(e.vin||e.serialNumber)||"--"}export{r as a,a as b,n as g};

@@ -8,7 +8,9 @@
 
 ## 部署
 
-将本目录内容发布到 `ruanyi.top` 和 `www.ruanyi.top` 对应站点根目录即可。建议将两个域名都指向同一份文件，并选择其中一个作为规范域名做 301 跳转。
+GitHub Pages 从 `1134despair-art.github.io` 仓库的 `main` 根目录发布。`CNAME` 绑定 `ruanyi.top`，`www.ruanyi.top` 统一跳转到此域名。根目录 `index.html` 是个人作品集首页。
+
+作品集使用 `/projects/项目名称/` 作为分享入口。入口可以是静态 Demo，也可以跳转到各项目的实际部署地址。鲨鱼妹妹 App、鲨鱼妹妹运营后台和 BINSEN RAVEN 的静态产物分别位于 `projects/shark-app/`、`projects/shark-operations/` 和 `projects/raven-vehicle-control/`。更新这三项时需同步更新对应目录。原 `/codex/` 与 `/rj202607171700-yueye-demo8/` 保留兼容入口。
 
 ## 内容维护
 
